@@ -2,15 +2,22 @@ name: Update Filter Lists
 
 on:
   schedule:
-    - cron: "0 */12 * * *"
+    # Daily at 04:17 UTC. Off the top of the hour: GitHub drops/delays
+    # scheduled runs under load, mostly at :00.
+    - cron: "17 4 * * *"
   push:
     branches:
       - main
+    paths:
+      - ".github/workflows/main.yml"
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 env:
   NODE_ENV: production
@@ -18,15 +25,16 @@ env:
 jobs:
   cgps:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - name: Checkout upstream (mrrfv v1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: "mrrfv/cloudflare-gateway-pihole-scripts"
           ref: "v1"
 
       - name: Install Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ".node-version"
 
@@ -47,22 +55,29 @@ jobs:
         run: npm run cloudflare-create
         env:
           BLOCK_PAGE_ENABLED: ${{ vars.BLOCK_PAGE_ENABLED }}
+          BLOCK_BASED_ON_SNI: ${{ vars.BLOCK_BASED_ON_SNI }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_LIST_ITEM_LIMIT: ${{ secrets.CLOUDFLARE_LIST_ITEM_LIMIT }}
+          CLOUDFLARE_LIST_ITEM_LIMIT: ${{ vars.CLOUDFLARE_LIST_ITEM_LIMIT }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
 
-      - name: Send ping request
+      - name: Send success ping
         if: env.PING_URL != ''
-        run: |
-          curl "${{ env.PING_URL }}"
+        run: curl -fsS -m 10 --retry 3 "$PING_URL"
+        env:
+          PING_URL: ${{ secrets.PING_URL }}
+
+      - name: Send failure ping
+        if: failure() && env.PING_URL != ''
+        run: curl -fsS -m 10 --retry 3 "$PING_URL/fail"
         env:
           PING_URL: ${{ secrets.PING_URL }}
 
   keepalive:
+    # Prevents GitHub from disabling the schedule after 60 days without commits.
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
       actions: write
     steps:
-      - uses: liskin/gh-workflow-keepalive@v1
+      - uses: liskin/gh-workflow-keepalive@f72ff1a1336129f29bf0166c0fd0ca6cf1bcb38c # v1.2.1
